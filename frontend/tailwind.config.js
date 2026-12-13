@@ -1,0 +1,1 @@
+export default { content: ['./index.html','./src/**/*.{js,jsx}'], theme: { extend: { fontFamily: { display: ['Fraunces','Georgia','serif'], sans: ['"Instrument Sans"','system-ui','sans-serif'] } } } }
