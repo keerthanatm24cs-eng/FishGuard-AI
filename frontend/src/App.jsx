@@ -3,6 +3,7 @@ import { Fish, ShieldCheck } from 'lucide-react'
 import { useAuth, Guard } from './auth'
 import Landing from './pages/Landing'; import { Login, Register } from './pages/Auth'; import Learn from './pages/Learn'
 import Trace from './pages/Trace'; import Scan from './pages/Scan'; import Identify from './pages/Identify'
+import ReportReview from './pages/admin/ReportReview'
 import Customer from './pages/Customer'; import Supplier from './pages/Supplier'; import Admin from './pages/Admin'
 function Layout() {
   const { role, logout } = useAuth(); const nav = useNavigate()
@@ -20,5 +21,5 @@ function Layout() {
 export default () => <Routes><Route element={<Layout />}>
   <Route index element={<Landing />} /><Route path="login" element={<Login />} /><Route path="register" element={<Register />} />
   <Route path="learn" element={<Learn />} /><Route path="scan" element={<Scan />} /><Route path="identify" element={<Identify />} /><Route path="trace/:token" element={<Trace />} />
-  <Route path="customer" element={<Guard role="customer"><Customer /></Guard>} /><Route path="supplier" element={<Guard role="supplier"><Supplier /></Guard>} /><Route path="admin" element={<Guard role="admin"><Admin /></Guard>} />
+  <Route path="customer" element={<Guard role="customer"><Customer /></Guard>} /><Route path="supplier" element={<Guard role="supplier"><Supplier /></Guard>} /><Route path="admin/reports/:id" element={<Guard role="admin"><ReportReview /></Guard>} /><Route path="admin" element={<Guard role="admin"><Admin /></Guard>} />
   <Route path="*" element={<div className="p-16 text-center">Page not found. <Link className="text-teal-700 underline" to="/">Home</Link></div>} /></Route></Routes>

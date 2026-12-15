@@ -12,13 +12,18 @@ from . import models as m
 from .engine import applicable_limit, compare
 
 SECRET = os.getenv("JWT_SECRET", "dev-only-change-me")
+def validate_config(env, secret):
+    if env == "production" and (secret == "dev-only-change-me" or len(secret) < 32):
+        raise RuntimeError("JWT_SECRET must be a strong random value (32+ chars) when FISHGUARD_ENV=production")
+validate_config(os.getenv("FISHGUARD_ENV", "development"), SECRET)
 PUBLIC_BASE = os.getenv("PUBLIC_BASE_URL", "http://localhost:5173")
 SUBSTANCES = ["Hg", "Pb", "Cd", "As"]
 JURISDICTION = os.getenv("DEFAULT_JURISDICTION", "IN-FSSAI")
 app = FastAPI(title="FishGuard AI API")
 from fastapi.middleware.cors import CORSMiddleware  # Phase 2: required so the browser frontend can call the API
 app.add_middleware(CORSMiddleware, allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(","), allow_methods=["*"], allow_headers=["*"])
-Base.metadata.create_all(engine)
+from .migrate import upgrade
+upgrade(engine)   # creates new tables AND adds missing columns to existing ones (create_all alone does not)
 bearer = HTTPBearer(auto_error=False)
 
 def hash_pw(pw, salt=None):
@@ -76,10 +81,16 @@ def own_batch(db, u, batch_id):
     if not b or (u.role != "admin" and b.supplier_id != u.id): raise HTTPException(404, "Batch not found")
     return b
 
+@app.get("/api/species")
+def list_species(limit: int = Query(200, ge=1, le=500), offset: int = Query(0, ge=0), u=Depends(current_user), db: Session = Depends(get_db)):
+    q = select(m.FishSpecies).order_by(m.FishSpecies.common_name).limit(limit).offset(offset)
+    return [{"id": x.id, "common_name": x.common_name, "scientific_name": x.scientific_name, "food_category": x.food_category} for x in db.scalars(q)]
+
 @app.get("/api/laboratories")
 def list_laboratories(limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), u=Depends(current_user), db: Session = Depends(get_db)):
     labs = db.scalars(select(m.Laboratory).order_by(m.Laboratory.name).limit(limit).offset(offset))
-    return [{"id": l.id, "name": l.name, "accreditation": l.accreditation} for l in labs]
+    from .admin import eff_status
+    return [{"id": l.id, "name": l.name, "accreditation": l.accreditation, "accreditation_status": eff_status(l), "is_demo": bool(l.is_demo)} for l in labs]
 
 class MeasurementIn(BaseModel):
     substance: str = Field(pattern="^(Hg|Pb|Cd|As)$"); value: float = Field(ge=0); unit: str
@@ -100,14 +111,19 @@ def upload_report(b: ReportIn, u=Depends(require("supplier")), db: Session = Dep
     db.add(r); db.flush(); audit(db, u.id, "report_upload", str(r.id)); db.commit()
     return {"id": r.id, "status": r.status}
 class VerifyIn(BaseModel): decision: str = Field(pattern="^(verified|rejected)$"); reason: str | None = None
+def decide(db, admin, r, decision, reason=None):
+    """Single path for approve/reject. Only pending reports; anything else needs the audited correction workflow."""
+    if r.status != "pending": raise HTTPException(409, f"Report is already {r.status}. Use the audited correction workflow to change it.")
+    if decision == "rejected" and not (reason and reason.strip()): raise HTTPException(422, "Reason required to reject")
+    r.status, r.verified_by = decision, admin.id
+    r.rejection_reason = reason.strip() if decision == "rejected" else None
+    setattr(r, "verified_at" if decision == "verified" else "rejected_at", datetime.now(timezone.utc))
+    audit(db, admin.id, f"report_{decision}", f"report:{r.id}|" + (f"reason={reason.strip()}" if reason else "")); db.commit()
 @app.post("/api/admin/reports/{report_id}/verify")
 def verify(report_id: int, b: VerifyIn, u=Depends(require("admin")), db: Session = Depends(get_db)):
     r = db.get(m.LabReport, report_id)
     if not r: raise HTTPException(404, "Report not found")
-    if r.status != "pending": raise HTTPException(409, f"Report already {r.status}")
-    if b.decision == "rejected" and not b.reason: raise HTTPException(422, "Reason required to reject")
-    r.status, r.verified_by, r.rejection_reason = b.decision, u.id, b.reason
-    audit(db, u.id, f"report_{b.decision}", str(r.id)); db.commit(); return {"id": r.id, "status": r.status}
+    decide(db, u, r, b.decision, b.reason); return {"id": r.id, "status": r.status}
 class LimitIn(BaseModel):
     substance: str = Field(pattern="^(Hg|Pb|Cd|As)$"); arsenic_form: str | None = None; food_category: str; jurisdiction: str
     limit_mg_per_kg: float = Field(gt=0); source: str = Field(min_length=5); effective_date: date
@@ -158,3 +174,6 @@ def trace(token: str, db: Session = Depends(get_db)):
 def qr_png(token: str, db: Session = Depends(get_db)):
     by_token(db, token); buf = io.BytesIO(); qrcode.make(f"{PUBLIC_BASE}/trace/{token}").save(buf, format="PNG")
     return Response(buf.getvalue(), media_type="image/png")
+
+from .admin import router as admin_router  # noqa: E402  (circular by design: must stay below the helpers it imports)
+app.include_router(admin_router)

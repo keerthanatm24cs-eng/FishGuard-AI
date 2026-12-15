@@ -1,5 +1,5 @@
 from datetime import datetime, date, timezone
-from sqlalchemy import String, ForeignKey, Numeric, Date, DateTime, Boolean, Text, CheckConstraint, UniqueConstraint, Index
+from sqlalchemy import event, false, String, ForeignKey, Numeric, Date, DateTime, Boolean, Text, CheckConstraint, UniqueConstraint, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .db import Base
 now = lambda: datetime.now(timezone.utc)
@@ -25,7 +25,15 @@ class Laboratory(Base):
     __tablename__ = "laboratories"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200), unique=True)
-    accreditation: Mapped[str | None] = mapped_column(String(120))
+    accreditation: Mapped[str | None] = mapped_column(String(120))   # legacy free-text CLAIM, never proof of accreditation
+    accreditation_authority: Mapped[str | None] = mapped_column(String(200))
+    accreditation_number: Mapped[str | None] = mapped_column(String(120))
+    accreditation_valid_from: Mapped[date | None] = mapped_column(Date)
+    accreditation_valid_until: Mapped[date | None] = mapped_column(Date)
+    accreditation_status: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending")  # pending|verified|expired|rejected (validated in API)
+    is_demo: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=now)
 
 class FishBatch(Base):
     __tablename__ = "fish_batches"
@@ -51,6 +59,9 @@ class LabReport(Base):
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
     verified_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     rejection_reason: Mapped[str | None] = mapped_column(Text)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=now)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    rejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     batch: Mapped[FishBatch] = relationship(back_populates="reports")
     laboratory: Mapped[Laboratory] = relationship()
     measurements: Mapped[list["Measurement"]] = relationship(back_populates="report", cascade="all, delete-orphan")
@@ -96,3 +107,20 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(80))
     detail: Mapped[str] = mapped_column(Text, default="")
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class LaboratoryDocument(Base):
+    __tablename__ = "laboratory_documents"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reports.id"), index=True)
+    original_filename: Mapped[str] = mapped_column(String(255))
+    stored_filename: Mapped[str] = mapped_column(String(64), unique=True)
+    content_type: Mapped[str] = mapped_column(String(100))
+    file_size: Mapped[int] = mapped_column()
+    uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    report: Mapped[LabReport] = relationship()
+    __table_args__ = (CheckConstraint("file_size > 0", name="ck_doc_size"),)
+
+@event.listens_for(AuditLog, "before_update")
+@event.listens_for(AuditLog, "before_delete")
+def _audit_is_immutable(*_): raise RuntimeError("Audit log records are immutable")

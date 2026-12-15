@@ -1,0 +1,27 @@
+import { useEffect, useState } from 'react'
+import { api, errMsg } from '../../api'; import { Card, Field, Select, Btn, Alert, StatusBadge, Pager, Empty } from '../../ui'
+const blank = { name: '', accreditation: '', accreditation_authority: '', accreditation_number: '', accreditation_valid_from: '', accreditation_valid_until: '', accreditation_status: 'pending', is_demo: false, evidence_reviewed: false }
+export default function Labs() {
+  const [d, setD] = useState(null), [page, setPage] = useState(1), [q, setQ] = useState(''), [form, setForm] = useState(null), [editId, setEditId] = useState(null), [err, setErr] = useState(''), [msg, setMsg] = useState(''), [busy, setBusy] = useState(false)
+  const load = () => api.admin.labs({ q, page, page_size: 10 }).then(r => setD(r.data)).catch(e => setErr(errMsg(e))); useEffect(() => { load() }, [page])
+  const edit = l => { setEditId(l.id); setForm({ ...blank, ...Object.fromEntries(Object.entries(l).filter(([k]) => k in blank).map(([k, v]) => [k, v ?? ''])), accreditation: l.accreditation_claim || '', evidence_reviewed: false }) }
+  const set = k => e => setForm({ ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })
+  const save = async e => { e.preventDefault(); setErr(''); setMsg(''); setBusy(true)
+    const body = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, v === '' ? null : v])); body.name = form.name
+    try { editId ? await api.admin.updateLab(editId, body) : await api.admin.createLab(body); setMsg('Laboratory saved and recorded in the audit log.'); setForm(null); setEditId(null); load() } catch (x) { setErr(errMsg(x)) } setBusy(false) }
+  return <div className="space-y-4"><Alert>{err}</Alert><Alert kind="ok">{msg}</Alert>
+    <div className="flex flex-wrap items-end gap-3"><form onSubmit={e => { e.preventDefault(); page === 1 ? load() : setPage(1) }} className="flex items-end gap-2"><Field label="Search laboratories" value={q} onChange={e => setQ(e.target.value)} /><Btn>Search</Btn></form><Btn onClick={() => { setEditId(null); setForm({ ...blank }) }} className="ml-auto">Add laboratory</Btn></div>
+    {form && <Card><h2 className="mb-3 font-semibold">{editId ? `Edit laboratory #${editId}` : 'New laboratory'}</h2><form onSubmit={save} className="grid gap-3 sm:grid-cols-2">
+      <Field label="Name" required minLength="2" value={form.name} onChange={set('name')} /><Field label="Self-reported claim (not proof)" value={form.accreditation} onChange={set('accreditation')} />
+      <Field label="Accreditation authority" value={form.accreditation_authority} onChange={set('accreditation_authority')} /><Field label="Accreditation number" value={form.accreditation_number} onChange={set('accreditation_number')} />
+      <Field label="Valid from" type="date" value={form.accreditation_valid_from} onChange={set('accreditation_valid_from')} /><Field label="Valid until" type="date" value={form.accreditation_valid_until} onChange={set('accreditation_valid_until')} />
+      <Select label="Accreditation evidence status" value={form.accreditation_status} onChange={set('accreditation_status')}>{['pending', 'verified', 'expired', 'rejected'].map(s => <option key={s}>{s}</option>)}</Select>
+      <label className="flex items-center gap-2 pt-6 text-sm"><input type="checkbox" checked={form.is_demo} onChange={set('is_demo')} />Demo laboratory (fictional)</label>
+      <label className="flex items-start gap-2 text-sm sm:col-span-2"><input type="checkbox" className="mt-1" checked={form.evidence_reviewed} onChange={set('evidence_reviewed')} />I have reviewed supporting accreditation evidence (required to set “verified”)</label>
+      <div className="flex gap-2 sm:col-span-2"><Btn busy={busy}>Save</Btn><button type="button" onClick={() => setForm(null)} className="rounded-xl border px-4 py-2 text-sm">Cancel</button></div>
+      <p className="text-xs text-slate-500 sm:col-span-2">Uploading and viewing accreditation evidence files is not implemented yet. Verify only against documents you have reviewed outside the app.</p></form></Card>}
+    {!d ? <p className="text-slate-500">Loading…</p> : d.items.length ? <Card className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm"><thead className="text-slate-500"><tr>{['Laboratory', 'Authority / number', 'Validity', 'Accreditation', 'Reports', ''].map(h => <th key={h} className="py-2 pr-3">{h}</th>)}</tr></thead><tbody>
+      {d.items.map(l => <tr key={l.id} className="border-t border-slate-100 align-top"><td className="py-2 pr-3 font-medium">{l.name}{l.is_demo && <span className="ml-2 rounded bg-violet-100 px-1.5 text-xs text-violet-800">DEMO</span>}<span className="block text-xs font-normal text-slate-500">{l.accreditation_claim && `Claim: ${l.accreditation_claim}`}</span></td>
+        <td className="pr-3">{l.accreditation_authority || '—'}<span className="block text-xs text-slate-500">{l.accreditation_number}</span></td><td className="pr-3">{l.accreditation_valid_from ? `${l.accreditation_valid_from} → ${l.accreditation_valid_until}` : '—'}</td>
+        <td className="pr-3"><StatusBadge s={l.accreditation_status_effective} /></td><td className="pr-3">{l.reports_total}</td><td><button onClick={() => edit(l)} className="text-teal-700 underline">Edit</button></td></tr>)}</tbody></table><Pager d={d} onPage={setPage} /></Card> : <Empty>No laboratories found.</Empty>}</div>
+}

@@ -19,7 +19,7 @@ def test_labs_api_and_seed():
         db.add(m.Laboratory(name="Real Lab", accreditation=None)); db.commit()
         assert seed_laboratories(db) == 0
     labs = c.get("/api/laboratories", headers=h).json()
-    assert len(labs) == base + len(DEMO_LABS) + 1 and set(labs[0]) == {"id", "name", "accreditation"}
+    assert len(labs) == base + len(DEMO_LABS) + 1 and {"id", "name", "accreditation"} <= set(labs[0])   # Phase 3 adds status fields (additive)
     demo = [l for l in labs if l["name"].startswith("[DEMO]")]
     assert demo and all("not accredited" in l["accreditation"] for l in demo)
     assert [l for l in labs if l["name"] == "Real Lab"][0]["accreditation"] is None   # preserved existing record
